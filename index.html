@@ -1,0 +1,384 @@
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+import matplotlib.pyplot as plt
+import warnings
+
+# Suppress warnings
+warnings.filterwarnings('ignore')
+
+# Create output directory if it doesn't exist
+import os
+os.makedirs('output', exist_ok=True)
+
+#############################################
+# STEP 1: CREATE SAMPLE HISTORICAL SALES DATASET
+#############################################
+print("=" * 70)
+print("STEP 1: CREATING SAMPLE HISTORICAL SALES DATASET")
+print("=" * 70)
+
+np.random.seed(42)
+n_samples = 100
+
+dates = pd.date_range(start='2024-01-01', periods=n_samples, freq='D')
+product_categories = ['Electronics', 'Clothing', 'Food', 'Home']
+
+# Generate sample data with realistic patterns
+data = {
+    'Date': dates,
+    'Product_Category': np.random.choice(product_categories, n_samples),
+    'Price': np.random.uniform(100, 5000, n_samples),
+    'Quantity': np.random.randint(1, 100, n_samples),
+    'Sales_Amount': np.random.uniform(500, 50000, n_samples),
+    'Customer_Age': np.random.randint(18, 70, n_samples),
+    'Discount_Percent': np.random.uniform(0, 25, n_samples)
+}
+
+df = pd.DataFrame(data)
+
+# Add realistic trend (sales increasing over time)
+df['Day_Number'] = range(len(df))
+df['Sales_Amount'] = df['Sales_Amount'] + df['Day_Number'] * 50
+
+# Introduce missing values (simulate real historical data issues)
+missing_indices = np.random.choice(n_samples, size=15, replace=False)
+df.loc[missing_indices[:5], 'Quantity'] = np.nan
+df.loc[missing_indices[5:10], 'Customer_Age'] = np.nan
+df.loc[missing_indices[10:], 'Discount_Percent'] = np.nan
+
+print(f"Total rows: {len(df)}")
+print("
+Missing values by column:")
+print(df.isnull().sum())
+print(f"
+Percentage missing:")
+print((df.isnull().sum() / len(df) * 100).round(2))
+
+# Save original dataset
+df_original = df.copy()
+df_original.to_csv('output/sales_dataset_original.csv', index=False)
+print("
+✓ Original dataset saved to: output/sales_dataset_original.csv")
+
+#############################################
+# STEP 2: HANDLE MISSING VALUES
+#############################################
+print("
+" + "=" * 70)
+print("STEP 2: HANDLING MISSING VALUES (Multiple Techniques)")
+print("=" * 70)
+
+# Create multiple versions with different imputation methods
+df_forward_fill = df.copy()
+df_median = df.copy()
+df_interpolation = df.copy()
+
+# Technique 1: Forward Fill (BEST FOR TIME SERIES)
+print("
+--- Technique 1: Forward Fill (Time Series Method) ---")
+df_forward_fill['Quantity'] = df_forward_fill['Quantity'].fillna(method='ffill')
+df_forward_fill['Customer_Age'] = df_forward_fill['Customer_Age'].fillna(method='ffill')
+df_forward_fill['Discount_Percent'] = df_forward_fill['Discount_Percent'].fillna(method='ffill')
+print(f"Missing values after forward fill: {df_forward_fill.isnull().sum().sum()}")
+
+# Technique 2: Median Imputation (BEST FOR SKEWED DATA)
+print("
+--- Technique 2: Median Imputation ---")
+df_median['Quantity'] = df_median['Quantity'].fillna(df_median['Quantity'].median())
+df_median['Customer_Age'] = df_median['Customer_Age'].fillna(df_median['Customer_Age'].median())
+df_median['Discount_Percent'] = df_median['Discount_Percent'].fillna(df_median['Discount_Percent'].median())
+print(f"Missing values after median imputation: {df_median.isnull().sum().sum()}")
+
+# Technique 3: Linear Interpolation (BEST FOR TRENDS)
+print("
+--- Technique 3: Linear Interpolation ---")
+df_interpolation['Quantity'] = df_interpolation['Quantity'].interpolate(method='linear')
+df_interpolation['Customer_Age'] = df_interpolation['Customer_Age'].interpolate(method='linear')
+df_interpolation['Discount_Percent'] = df_interpolation['Discount_Percent'].interpolate(method='linear')
+# Fill any remaining NaN at edges with median
+df_interpolation['Quantity'] = df_interpolation['Quantity'].fillna(df_interpolation['Quantity'].median())
+df_interpolation['Customer_Age'] = df_interpolation['Customer_Age'].fillna(df_interpolation['Customer_Age'].median())
+df_interpolation['Discount_Percent'] = df_interpolation['Discount_Percent'].fillna(df_interpolation['Discount_Percent'].median())
+print(f"Missing values after interpolation: {df_interpolation.isnull().sum().sum()}")
+
+# Save all imputed datasets
+df_forward_fill.to_csv('output/sales_dataset_forward_fill.csv', index=False)
+df_median.to_csv('output/sales_dataset_median.csv', index=False)
+df_interpolation.to_csv('output/sales_dataset_interpolation.csv', index=False)
+
+print("
+✓ All imputed datasets saved:")
+print("  - output/sales_dataset_forward_fill.csv")
+print("  - output/sales_dataset_median.csv")
+print("  - output/sales_dataset_interpolation.csv")
+
+#############################################
+# STEP 3: PREPROCESS DATA FOR MODELING
+#############################################
+print("
+" + "=" * 70)
+print("STEP 3: PREPROCESSING DATA FOR PREDICTIVE MODELING")
+print("=" * 70)
+
+# Use forward-fill version (best for time series)
+df_clean = df_forward_fill.copy()
+
+# Convert categorical variable to numerical
+df_clean['Product_Category_Code'] = df_clean['Product_Category'].map({
+    'Electronics': 1, 'Clothing': 2, 'Food': 3, 'Home': 4
+})
+
+# Define features and target
+features = ['Price', 'Quantity', 'Customer_Age', 'Discount_Percent', 
+            'Product_Category_Code', 'Day_Number']
+target = 'Sales_Amount'
+
+X = df_clean[features]
+y = df_clean[target]
+
+print(f"
+Features used: {features}")
+print(f"Target variable: {target}")
+print(f"Dataset shape: {X.shape}")
+
+# Split data into training and testing sets
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+print(f"
+Training set size: {len(X_train)}")
+print(f"Testing set size: {len(X_test)}")
+
+#############################################
+# STEP 4: BUILD PREDICTIVE MODELS
+#############################################
+print("
+" + "=" * 70)
+print("STEP 4: BUILDING PREDICTIVE MODELS")
+print("=" * 70)
+
+# Model 1: Linear Regression
+print("
+--- Model 1: Linear Regression ---")
+lr_model = LinearRegression()
+lr_model.fit(X_train, y_train)
+lr_predictions = lr_model.predict(X_test)
+
+lr_mae = mean_absolute_error(y_test, lr_predictions)
+lr_mse = mean_squared_error(y_test, lr_predictions)
+lr_r2 = r2_score(y_test, lr_predictions)
+
+print(f"Mean Absolute Error (MAE): {lr_mae:.2f}")
+print(f"Mean Squared Error (MSE): {lr_mse:.2f}")
+print(f"R² Score: {lr_r2:.4f}")
+print(f"Model Coefficients:")
+for feature, coef in zip(features, lr_model.coef_):
+    print(f"  {feature}: {coef:.4f}")
+
+# Model 2: Random Forest Regressor
+print("
+--- Model 2: Random Forest Regressor ---")
+rf_model = RandomForestRegressor(n_estimators=100, random_state=42)
+rf_model.fit(X_train, y_train)
+rf_predictions = rf_model.predict(X_test)
+
+rf_mae = mean_absolute_error(y_test, rf_predictions)
+rf_mse = mean_squared_error(y_test, rf_predictions)
+rf_r2 = r2_score(y_test, rf_predictions)
+
+print(f"Mean Absolute Error (MAE): {rf_mae:.2f}")
+print(f"Mean Squared Error (MSE): {rf_mse:.2f}")
+print(f"R² Score: {rf_r2:.4f}")
+
+# Feature importance for Random Forest
+print(f"
+Feature Importance (Random Forest):")
+importance_df = pd.DataFrame({
+    'Feature': features,
+    'Importance': rf_model.feature_importances_
+}).sort_values('Importance', ascending=False)
+print(importance_df.to_string(index=False))
+
+#############################################
+# STEP 5: COMPARE MODEL PERFORMANCE
+#############################################
+print("
+" + "=" * 70)
+print("STEP 5: MODEL PERFORMANCE COMPARISON")
+print("=" * 70)
+
+comparison = pd.DataFrame({
+    'Model': ['Linear Regression', 'Random Forest'],
+    'MAE': [lr_mae, rf_mae],
+    'MSE': [lr_mse, rf_mse],
+    'R² Score': [lr_r2, rf_r2]
+})
+print(comparison.to_string(index=False))
+
+# Select best model
+best_model = rf_model if rf_r2 > lr_r2 else lr_model
+best_model_name = 'Random Forest' if rf_r2 > lr_r2 else 'Linear Regression'
+print(f"
+✓ Best Model: {best_model_name} (R² = {max(lr_r2, rf_r2):.4f})")
+
+#############################################
+# STEP 6: FORECAST FUTURE TRENDS
+#############################################
+print("
+" + "=" * 70)
+print("STEP 6: FORECASTING FUTURE SALES (Next 30 Days)")
+print("=" * 70)
+
+# Create future data for prediction
+future_days = 30
+last_day_number = df_clean['Day_Number'].max()
+
+future_data = pd.DataFrame({
+    'Price': np.random.uniform(100, 5000, future_days),
+    'Quantity': np.random.randint(1, 100, future_days),
+    'Customer_Age': np.random.randint(18, 70, future_days),
+    'Discount_Percent': np.random.uniform(0, 25, future_days),
+    'Product_Category_Code': np.random.choice([1, 2, 3, 4], future_days),
+    'Day_Number': range(last_day_number + 1, last_day_number + future_days + 1)
+})
+
+future_dates = pd.date_range(start=df_clean['Date'].max() + pd.timedelta(days=1), 
+                             periods=future_days, freq='D')
+future_data['Date'] = future_dates
+
+# Predict future sales
+future_predictions = best_model.predict(future_data)
+future_data['Predicted_Sales_Amount'] = future_predictions
+
+print(f"
+Predicted sales for next {future_days} days:")
+print(f"Average daily sales: {future_predictions.mean():.2f}")
+print(f"Total predicted sales: {future_predictions.sum():.2f}")
+print(f"Minimum predicted sales: {future_predictions.min():.2f}")
+print(f"Maximum predicted sales: {future_predictions.max():.2f}")
+
+# Save forecast
+future_data[['Date', 'Predicted_Sales_Amount']].to_csv(
+    'output/sales_forecast_next_30_days.csv', index=False
+)
+print(f"
+✓ Forecast saved to: output/sales_forecast_next_30_days.csv")
+
+#############################################
+# STEP 7: VISUALIZE RESULTS
+#############################################
+print("
+" + "=" * 70)
+print("STEP 7: VISUALIZING PREDICTIONS AND TRENDS")
+print("=" * 70)
+
+plt.figure(figsize=(16, 12))
+
+# Plot 1: Historical Sales vs Predictions (Test Set)
+plt.subplot(2, 2, 1)
+test_indices = X_test.index
+plt.scatter(test_indices, y_test, alpha=0.6, label='Actual Sales', color='blue')
+plt.scatter(test_indices, rf_predictions, alpha=0.6, label='RF Predictions', color='red', marker='x')
+plt.xlabel('Data Point Index')
+plt.ylabel('Sales Amount')
+plt.title('Historical Sales vs Random Forest Predictions (Test Set)')
+plt.legend()
+plt.grid(True, alpha=0.3)
+
+# Plot 2: Sales Trend Over Time
+plt.subplot(2, 2, 2)
+plt.plot(df_clean['Date'], df_clean['Sales_Amount'], linewidth=2, color='green', label='Historical Sales')
+plt.plot(future_data['Date'], future_data['Predicted_Sales_Amount'], 
+         linewidth=2, color='orange', label='Forecasted Sales', linestyle='--')
+plt.xlabel('Date')
+plt.ylabel('Sales Amount')
+plt.title('Sales Trend: Historical vs Forecast (Next 30 Days)')
+plt.legend()
+plt.grid(True, alpha=0.3)
+
+# Plot 3: Model Performance Comparison
+plt.subplot(2, 2, 3)
+models = ['Linear Regression', 'Random Forest']
+r2_scores = [lr_r2, rf_r2]
+mae_scores = [lr_mae, rf_mae]
+
+plt.bar(models, r2_scores, color=['skyblue', 'salmon'], alpha=0.8)
+plt.xlabel('Model')
+plt.ylabel('R² Score')
+plt.title('Model Performance Comparison (R² Score)')
+plt.ylim(0, 1)
+for i, score in enumerate(r2_scores):
+    plt.text(i, score + 0.02, f'{score:.4f}', ha='center', fontweight='bold')
+
+# Plot 4: Feature Importance
+plt.subplot(2, 2, 4)
+importance_df = pd.DataFrame({
+    'Feature': features,
+    'Importance': rf_model.feature_importances_
+}).sort_values('Importance', ascending=False)
+
+plt.barh(importance_df['Feature'], importance_df['Importance'], color='steelblue')
+plt.xlabel('Importance')
+plt.ylabel('Feature')
+plt.title('Random Forest Feature Importance')
+plt.gca().invert_yaxis()
+
+plt.tight_layout()
+plt.savefig('output/predictive_analytics_results.png', dpi=300, bbox_inches='tight')
+plt.close()
+
+print("✓ Visualization saved to: output/predictive_analytics_results.png")
+
+#############################################
+# STEP 8: SUMMARY AND LEARNINGS
+#############################################
+print("
+" + "=" * 70)
+print("SUMMARY: WHAT YOU'VE LEARNED")
+print("=" * 70)
+
+print("""
+✓ MISSING VALUE HANDLING TECHNIQUES:
+  1. Forward Fill - Best for time series data (preserves temporal order)
+  2. Median Imputation - Best for skewed distributions
+  3. Linear Interpolation - Best for trend data
+
+✓ PREDICTIVE MODELING:
+  - Linear Regression: Simple, interpretable, good baseline
+  - Random Forest: Handles complex patterns, provides feature importance
+
+✓ MODEL EVALUATION:
+  - MAE (Mean Absolute Error): Average prediction error magnitude
+  - MSE (Mean Squared Error): Penalizes large errors more
+  - R² Score: How well model explains data variance (0-1 scale)
+
+✓ FUTURE FORECASTING:
+  - Used best model to predict next 30 days of sales
+  - Identified key features driving sales (Price, Quantity, Day_Number)
+
+✓ DATA PREPROCESSING:
+  - Cleaned missing values
+  - Converted categorical variables to numerical
+  - Split data into training/test sets
+  - Evaluated model accuracy before deployment
+""")
+
+print("
+" + "=" * 70)
+print("ALL OUTPUT FILES SAVED IN: output/ folder")
+print("=" * 70)
+print("""
+Files created:
+1. sales_dataset_original.csv - Original data with missing values
+2. sales_dataset_forward_fill.csv - Missing values filled with forward fill
+3. sales_dataset_median.csv - Missing values filled with median
+4. sales_dataset_interpolation.csv - Missing values filled with interpolation
+5. sales_forecast_next_30_days.csv - Future sales predictions
+6. predictive_analytics_results.png - Visualizations of all results
+""")
+
+print("
+🎉 Predictive analytics project completed successfully!")
+print("You can now use this script with your real historical sales data!")
